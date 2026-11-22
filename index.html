@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Phone Orientation Clone</title>
+    <link rel="stylesheet" href="host.css">
+</head>
+<body>
+    <div id="scene"></div>
+
+    <div id="panel">
+        <h1>Phone Clone</h1>
+        <p id="status">Starting PeerJS…</p>
+
+        <div id="qr-panel">
+            <div id="qr-code"></div>
+            <p class="hint">Scan with your phone, then tap <strong>Connect</strong>.</p>
+        </div>
+
+        <p class="hint">
+            Hold the phone in the orientation you want to treat as upright, then tap
+            <strong>Reset</strong> on the phone. The clone will snap upright and follow
+            every tilt from there.
+        </p>
+
+        <p id="readout" class="readout">α – &nbsp; β – &nbsp; γ –</p>
+    </div>
+
+    <script src="vendor/three.min.js"></script>
+    <script src="vendor/peerjs.min.js"></script>
+    <script src="vendor/qrcode.min.js"></script>
+    <script src="host.js"></script>
+</body>
+</html>
