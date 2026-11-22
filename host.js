@@ -33,6 +33,10 @@ function uuidv4() {
 
 var clones = {};
 
+const SCREEN_WIDTH = 4;
+const SCREEN_HEIGHT = 2.5;
+var EMITTER_LOCAL = new THREE.Vector3(0, 1.3, 0); // center of the phone's top edge
+
 function setStatus(text) {
     document.getElementById('status').textContent = text;
 }
@@ -109,7 +113,36 @@ function makePhoneClone(color) {
     );
     uprightFrame.position.z = -0.04;
 
-    return {group: group, frame: uprightFrame};
+    var emitter = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 16, 16),
+        new THREE.MeshBasicMaterial({color: color})
+    );
+    emitter.position.copy(EMITTER_LOCAL);
+    group.add(emitter);
+
+    var beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.012, 1, 8),
+        new THREE.MeshBasicMaterial({
+            color: color,
+            transparent: true,
+            opacity: 0.9,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        })
+    );
+    beam.visible = false;
+
+    var spot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.09, 20, 20),
+        new THREE.MeshBasicMaterial({
+            color: color,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        })
+    );
+    spot.visible = false;
+
+    return {group: group, frame: uprightFrame, beam: beam, spot: spot};
 }
 
 function layoutClones() {
@@ -139,6 +172,108 @@ window.onload = function() {
 
     camera.position.z = 5;
 
+    // Screen: a fixed rectangle in world space, positioned relative to the
+    // phone clone's neutral pose (the world origin).
+    const screenGeometry = new THREE.PlaneGeometry(SCREEN_WIDTH, SCREEN_HEIGHT);
+    const screenMesh = new THREE.Mesh(screenGeometry, new THREE.MeshBasicMaterial({
+        color: 0x14213a,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72
+    }));
+    scene.add(screenMesh);
+
+    const screenBorder = new THREE.LineSegments(
+        new THREE.EdgesGeometry(screenGeometry),
+        new THREE.LineBasicMaterial({color: 0x6ad7ff, transparent: true, opacity: 0.8})
+    );
+    screenMesh.add(screenBorder);
+
+    const screenControls = {
+        x: document.getElementById('screen-x'),
+        y: document.getElementById('screen-y'),
+        z: document.getElementById('screen-z'),
+        rx: document.getElementById('screen-rx'),
+        ry: document.getElementById('screen-ry'),
+        rz: document.getElementById('screen-rz')
+    };
+    const screenOutputs = {
+        x: document.getElementById('screen-x-val'),
+        y: document.getElementById('screen-y-val'),
+        z: document.getElementById('screen-z-val'),
+        rx: document.getElementById('screen-rx-val'),
+        ry: document.getElementById('screen-ry-val'),
+        rz: document.getElementById('screen-rz-val')
+    };
+
+    function syncScreenOutput(key) {
+        var value = parseFloat(screenControls[key].value);
+        screenOutputs[key].textContent = key.charAt(0) === 'r'
+            ? Math.round(value) + '°'
+            : value.toFixed(1);
+    }
+
+    Object.keys(screenControls).forEach(function(key) {
+        syncScreenOutput(key);
+        screenControls[key].addEventListener('input', function() {
+            syncScreenOutput(key);
+        });
+    });
+
+    function updateScreenTransform() {
+        screenMesh.position.set(
+            parseFloat(screenControls.x.value),
+            parseFloat(screenControls.y.value),
+            parseFloat(screenControls.z.value)
+        );
+        screenMesh.rotation.set(
+            parseFloat(screenControls.rx.value) * degtorad,
+            parseFloat(screenControls.ry.value) * degtorad,
+            parseFloat(screenControls.rz.value) * degtorad
+        );
+    }
+
+    var laserRay = new THREE.Ray();
+    var laserPlane = new THREE.Plane();
+    var laserHit = new THREE.Vector3();
+    var localHit = new THREE.Vector3();
+    var screenNormal = new THREE.Vector3();
+    var beamMidpoint = new THREE.Vector3();
+    var upLocal = new THREE.Vector3(0, 1, 0);
+    var beamQuaternion = new THREE.Quaternion();
+
+    function updateLaser(clone) {
+        clone.group.updateMatrixWorld(true);
+
+        var origin = EMITTER_LOCAL.clone().applyMatrix4(clone.group.matrixWorld);
+        var direction = upLocal.clone().transformDirection(clone.group.matrixWorld);
+        laserRay.set(origin, direction);
+
+        screenNormal.set(0, 0, 1).transformDirection(screenMesh.matrixWorld);
+        laserPlane.setFromNormalAndCoplanarPoint(screenNormal, screenMesh.position);
+
+        var hit = laserRay.intersectPlane(laserPlane, laserHit);
+        var onScreen = false;
+        if (hit) {
+            localHit.copy(laserHit);
+            screenMesh.worldToLocal(localHit);
+            onScreen = Math.abs(localHit.x) <= SCREEN_WIDTH / 2 &&
+                       Math.abs(localHit.y) <= SCREEN_HEIGHT / 2;
+        }
+
+        clone.beam.visible = onScreen;
+        clone.spot.visible = onScreen;
+        if (!onScreen) return;
+
+        var distance = origin.distanceTo(laserHit);
+        beamMidpoint.copy(origin).add(laserHit).multiplyScalar(0.5);
+        clone.beam.position.copy(beamMidpoint);
+        beamQuaternion.setFromUnitVectors(upLocal, direction);
+        clone.beam.quaternion.copy(beamQuaternion);
+        clone.beam.scale.set(1, distance, 1);
+        clone.spot.position.copy(laserHit).addScaledVector(screenNormal, 0.02);
+    }
+
     function updateReadout(data) {
         document.getElementById('readout').textContent =
             'α ' + (data.alpha === null ? '–' : data.alpha.toFixed(1)) +
@@ -163,6 +298,8 @@ window.onload = function() {
                         clones[conn.uuid] = makePhoneClone(data.color);
                         scene.add(clones[conn.uuid].frame);
                         scene.add(clones[conn.uuid].group);
+                        scene.add(clones[conn.uuid].beam);
+                        scene.add(clones[conn.uuid].spot);
                         layoutClones();
                     }
 
@@ -195,6 +332,8 @@ window.onload = function() {
                 if (conn.uuid in clones) {
                     scene.remove(clones[conn.uuid].group);
                     scene.remove(clones[conn.uuid].frame);
+                    scene.remove(clones[conn.uuid].beam);
+                    scene.remove(clones[conn.uuid].spot);
                     delete clones[conn.uuid];
                     layoutClones();
                 }
@@ -222,6 +361,9 @@ window.onload = function() {
 
     function animate() {
         requestAnimationFrame(animate);
+        updateScreenTransform();
+        screenMesh.updateMatrixWorld(true);
+        Object.values(clones).forEach(updateLaser);
         renderer.render(scene, camera);
     }
     animate();

@@ -3,6 +3,8 @@
 A tiny static WebRTC toy: open the host page on a computer, scan the QR code with
 your phone, and a 3D virtual clone of the phone on the host follows the phone's
 orientation. The phone's **Reset orientation** button snaps the clone upright.
+The clone also fires a laser from the center of its top edge; move the phone to
+sweep the spot across a rectangular screen in the 3D scene.
 
 All paths are relative. Third-party libraries are vendored in `vendor/`, so the
 site needs no build step and no backend other than PeerJS's public signaling
@@ -24,6 +26,21 @@ server.
 3. Scan the QR code with the phone and tap **Connect**.
 4. Hold the phone in whatever physical pose you want to call "upright" and tap
    **Reset orientation**. The clone snaps upright, then mirrors every tilt.
+5. Use the **Laser screen** sliders on the host to move/rotate the rectangular
+   screen. The beam leaves the top-center of the clone along the phone's local
+   `+Y` axis; the spot appears only while the ray hits inside the rectangle.
+
+## Laser screen
+
+- The screen is fixed in world space, centered on the clone's neutral pose
+  (the world origin). The six sliders set its position `X/Y/Z` and rotation
+  `X/Y/Z` in degrees. Defaults: position `(0, 3, 0)`, rotation `(-90°, 0, 0)`,
+  which puts a horizontal screen just above an upright phone.
+- Each connected phone gets its own beam and spot, colored with that phone's
+  randomly generated color.
+- Intersection uses `THREE.Ray.intersectPlane()` against the screen's world-space
+  plane, then converts the hit into screen-local coordinates to check the
+  rectangle bounds. The beam and spot are hidden on a miss.
 
 ## Reference fidelity
 
@@ -45,5 +62,6 @@ game:
 - Color assignment, PeerJS `new Peer()` / `peer.connect(id)`, the Connect and
   Reset buttons, and NoSleep behavior follow the reference client.
 
-The only visual difference is that the host renders a phone-shaped clone instead
-of the game's mirror cube.
+The original game logic (mirrors, lasers, levels) is not used; the added laser
+screen is a separate, simple ray/plane interaction layered on top of the same
+orientation pipeline. The clone is phone-shaped rather than the game's mirror cube.

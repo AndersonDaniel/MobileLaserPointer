@@ -24,6 +24,42 @@
             every tilt from there.
         </p>
 
+        <section class="controls">
+            <h2>Laser screen</h2>
+            <p class="hint">The beam leaves the top-center of the clone. Position and rotate the screen:</p>
+
+            <div class="control-row">
+                <label for="screen-x">Pos X</label>
+                <input id="screen-x" type="range" min="-5" max="5" step="0.1" value="0">
+                <output id="screen-x-val">0.0</output>
+            </div>
+            <div class="control-row">
+                <label for="screen-y">Pos Y</label>
+                <input id="screen-y" type="range" min="-5" max="5" step="0.1" value="3">
+                <output id="screen-y-val">3.0</output>
+            </div>
+            <div class="control-row">
+                <label for="screen-z">Pos Z</label>
+                <input id="screen-z" type="range" min="-5" max="5" step="0.1" value="0">
+                <output id="screen-z-val">0.0</output>
+            </div>
+            <div class="control-row">
+                <label for="screen-rx">Rot X</label>
+                <input id="screen-rx" type="range" min="-180" max="180" step="1" value="-90">
+                <output id="screen-rx-val">-90°</output>
+            </div>
+            <div class="control-row">
+                <label for="screen-ry">Rot Y</label>
+                <input id="screen-ry" type="range" min="-180" max="180" step="1" value="0">
+                <output id="screen-ry-val">0°</output>
+            </div>
+            <div class="control-row">
+                <label for="screen-rz">Rot Z</label>
+                <input id="screen-rz" type="range" min="-180" max="180" step="1" value="0">
+                <output id="screen-rz-val">0°</output>
+            </div>
+        </section>
+
         <p id="readout" class="readout">α – &nbsp; β – &nbsp; γ –</p>
     </div>
 
