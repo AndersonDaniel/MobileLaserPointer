@@ -33,18 +33,18 @@ function uuidv4() {
 
 var clones = {};
 
-const SCREEN_WIDTH = 4;
-const SCREEN_HEIGHT = 2.5;
-const CALIBRATION_INSET = 0.2;
+const CALIBRATION_INSET = 0.07; // fraction of viewport width/height
 const LASER_TIMEOUT_MS = 600;
-var EMITTER_LOCAL = new THREE.Vector3(0, 1.3, 0); // center of the phone's top edge
+var upLocal = new THREE.Vector3(0, 1, 0);
 
+// Target coordinates are normalized: (0,0) top-left, (1,1) bottom-right.
+// Normalized values survive window resizes without invalidating calibration.
 const CALIBRATION_POINTS = [
-    new THREE.Vector2(-SCREEN_WIDTH / 2 + CALIBRATION_INSET,  SCREEN_HEIGHT / 2 - CALIBRATION_INSET),
-    new THREE.Vector2( SCREEN_WIDTH / 2 - CALIBRATION_INSET,  SCREEN_HEIGHT / 2 - CALIBRATION_INSET),
-    new THREE.Vector2( SCREEN_WIDTH / 2 - CALIBRATION_INSET, -SCREEN_HEIGHT / 2 + CALIBRATION_INSET),
-    new THREE.Vector2(-SCREEN_WIDTH / 2 + CALIBRATION_INSET, -SCREEN_HEIGHT / 2 + CALIBRATION_INSET),
-    new THREE.Vector2(0, 0)
+    new THREE.Vector2(CALIBRATION_INSET, CALIBRATION_INSET),
+    new THREE.Vector2(1 - CALIBRATION_INSET, CALIBRATION_INSET),
+    new THREE.Vector2(1 - CALIBRATION_INSET, 1 - CALIBRATION_INSET),
+    new THREE.Vector2(CALIBRATION_INSET, 1 - CALIBRATION_INSET),
+    new THREE.Vector2(0.5, 0.5)
 ];
 
 function setStatus(text) {
@@ -58,111 +58,6 @@ function makeQR(data) {
     qr.addData(data);
     qr.make();
     document.getElementById('qr-code').innerHTML = qr.createImgTag(4);
-}
-
-function makePhoneClone(color) {
-    var group = new THREE.Group();
-
-    var body = new THREE.Mesh(
-        new THREE.BoxGeometry(1.4, 2.6, 0.14),
-        new THREE.MeshPhongMaterial({color: 0x11161f, shininess: 70})
-    );
-    group.add(body);
-
-    var edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.4, 2.6, 0.14)),
-        new THREE.LineBasicMaterial({color: 0x73829a, transparent: true, opacity: 0.65})
-    );
-    group.add(edges);
-
-    var screen = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.24, 2.36),
-        new THREE.MeshBasicMaterial({color: color, transparent: true, opacity: 0.28})
-    );
-    screen.position.z = 0.071;
-    group.add(screen);
-
-    var screenInner = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.12, 2.18),
-        new THREE.MeshBasicMaterial({color: 0x05070b, transparent: true, opacity: 0.9})
-    );
-    screenInner.position.z = 0.072;
-    group.add(screenInner);
-
-    var glow = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.95, 1.9),
-        new THREE.MeshBasicMaterial({
-            color: color,
-            transparent: true,
-            opacity: 0.35,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-        })
-    );
-    glow.position.z = 0.073;
-    group.add(glow);
-
-    var notch = new THREE.Mesh(
-        new THREE.CircleGeometry(0.065, 24),
-        new THREE.MeshBasicMaterial({color: 0x020305})
-    );
-    notch.position.set(0, 1.11, 0.075);
-    group.add(notch);
-
-    var indicator = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.38, 0.028),
-        new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.55})
-    );
-    indicator.position.set(0, -1.12, 0.075);
-    group.add(indicator);
-
-    // A faint, unrotated outline of the clone makes "upright" easy to see.
-    var uprightFrame = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.55, 2.75, 0.18)),
-        new THREE.LineBasicMaterial({color: 0x4b5b73, transparent: true, opacity: 0.3})
-    );
-    uprightFrame.position.z = -0.04;
-
-    var emitter = new THREE.Mesh(
-        new THREE.SphereGeometry(0.055, 16, 16),
-        new THREE.MeshBasicMaterial({color: color})
-    );
-    emitter.position.copy(EMITTER_LOCAL);
-    group.add(emitter);
-
-    var beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.012, 0.012, 1, 8),
-        new THREE.MeshBasicMaterial({
-            color: color,
-            transparent: true,
-            opacity: 0.9,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-        })
-    );
-    beam.visible = false;
-
-    var spot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.09, 20, 20),
-        new THREE.MeshBasicMaterial({
-            color: color,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false
-        })
-    );
-    spot.visible = false;
-
-    return {group: group, frame: uprightFrame, beam: beam, spot: spot};
-}
-
-function layoutClones() {
-    var items = Object.values(clones);
-    var spacing = items.length > 2 ? 1.75 : 2.3;
-    items.forEach(function(item, i) {
-        var x = (i - (items.length - 1) / 2) * spacing;
-        item.group.position.set(x, 0.15, 0);
-        item.frame.position.x = x;
-    });
 }
 
 // Least-squares solver via normal equations, for the 8-unknown homography.
@@ -211,13 +106,13 @@ function solveLinearSystem(A, b) {
     return M.map(function(row) { return row[n]; });
 }
 
-// Fit a homography from projected phone direction to screen-local (u, v).
+// Fit a homography from projected phone direction to normalized page (u, v).
 // samples: [{q: THREE.Quaternion, uv: THREE.Vector2}, ...]
 function fitCalibration(samples) {
     if (samples.length !== CALIBRATION_POINTS.length) return null;
 
     var directions = samples.map(function(sample) {
-        return new THREE.Vector3(0, 1, 0).applyQuaternion(sample.q).normalize();
+        return upLocal.clone().applyQuaternion(sample.q).normalize();
     });
 
     var k = new THREE.Vector3();
@@ -286,7 +181,7 @@ function fitCalibration(samples) {
     };
 }
 
-function mapDirectionToScreen(calibration, direction) {
+function mapDirectionToPage(calibration, direction) {
     var den = direction.dot(calibration.k);
     if (den <= 0.01) return null;
 
@@ -306,113 +201,63 @@ function mapDirectionToScreen(calibration, direction) {
 window.onload = function() {
     var peer = new Peer();
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-    const renderer = new THREE.WebGLRenderer({alpha: true, antialias: true});
-    renderer.setPixelRatio(window.devicePixelRatio);
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    document.getElementById('scene').appendChild(renderer.domElement);
-
-    scene.add(new THREE.AmbientLight(0xffffff, 0.5));
-    const light = new THREE.DirectionalLight(0xffffff);
-    light.position.set(0, 0, 1);
-    scene.add(light);
-
-    camera.position.z = 5;
-
-    // Screen: a fixed rectangle in world space, positioned relative to the
-    // phone clone's neutral pose (the world origin).
-    const screenGeometry = new THREE.PlaneGeometry(SCREEN_WIDTH, SCREEN_HEIGHT);
-    const screenMesh = new THREE.Mesh(screenGeometry, new THREE.MeshBasicMaterial({
-        color: 0x14213a,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.72
-    }));
-    scene.add(screenMesh);
-
-    const screenBorder = new THREE.LineSegments(
-        new THREE.EdgesGeometry(screenGeometry),
-        new THREE.LineBasicMaterial({color: 0x6ad7ff, transparent: true, opacity: 0.8})
-    );
-    screenMesh.add(screenBorder);
-
-    const markers = [];
-    const ghosts = [];
-    CALIBRATION_POINTS.forEach(function(point) {
-        var marker = new THREE.Mesh(
-            new THREE.RingGeometry(0.1, 0.145, 32),
-            new THREE.MeshBasicMaterial({
-                color: 0xffd166, side: THREE.DoubleSide,
-                transparent: true, opacity: 0.95, depthWrite: false
-            })
-        );
-        marker.position.set(point.x, point.y, 0.012);
-        marker.visible = false;
-        screenMesh.add(marker);
-        markers.push(marker);
-
-        var ghost = new THREE.Mesh(
-            new THREE.SphereGeometry(0.06, 16, 16),
-            new THREE.MeshBasicMaterial({
-                color: 0x4de3d0, transparent: true, opacity: 0.85, depthWrite: false
-            })
-        );
-        ghost.position.set(point.x, point.y, 0.015);
-        ghost.visible = false;
-        screenMesh.add(ghost);
-        ghosts.push(ghost);
-    });
-
-    const screenControls = {
-        x: document.getElementById('screen-x'),
-        y: document.getElementById('screen-y'),
-        z: document.getElementById('screen-z'),
-        rx: document.getElementById('screen-rx'),
-        ry: document.getElementById('screen-ry'),
-        rz: document.getElementById('screen-rz')
-    };
-    const screenOutputs = {
-        x: document.getElementById('screen-x-val'),
-        y: document.getElementById('screen-y-val'),
-        z: document.getElementById('screen-z-val'),
-        rx: document.getElementById('screen-rx-val'),
-        ry: document.getElementById('screen-ry-val'),
-        rz: document.getElementById('screen-rz-val')
-    };
-
-    function syncScreenOutput(key) {
-        var value = parseFloat(screenControls[key].value);
-        screenOutputs[key].textContent = key.charAt(0) === 'r'
-            ? Math.round(value) + '°'
-            : value.toFixed(1);
-    }
-
-    Object.keys(screenControls).forEach(function(key) {
-        syncScreenOutput(key);
-        screenControls[key].addEventListener('input', function() {
-            syncScreenOutput(key);
-        });
-    });
-
-    function updateScreenTransform() {
-        screenMesh.position.set(
-            parseFloat(screenControls.x.value),
-            parseFloat(screenControls.y.value),
-            parseFloat(screenControls.z.value)
-        );
-        screenMesh.rotation.set(
-            parseFloat(screenControls.rx.value) * degtorad,
-            parseFloat(screenControls.ry.value) * degtorad,
-            parseFloat(screenControls.rz.value) * degtorad
-        );
-    }
-
+    var laserOverlay = document.getElementById('laser-overlay');
     var calibrationStatusElement = document.getElementById('calibration-status');
+
+    var markerElements = [];
+    var ghostElements = [];
+
+    CALIBRATION_POINTS.forEach(function(point, i) {
+        var marker = document.createElement('div');
+        marker.className = 'calibration-marker';
+        marker.style.left = (point.x * 100) + '%';
+        marker.style.top = (point.y * 100) + '%';
+        marker.textContent = String(i + 1);
+        laserOverlay.appendChild(marker);
+        markerElements.push(marker);
+
+        var ghost = document.createElement('div');
+        ghost.className = 'calibration-ghost';
+        ghost.style.left = (point.x * 100) + '%';
+        ghost.style.top = (point.y * 100) + '%';
+        laserOverlay.appendChild(ghost);
+        ghostElements.push(ghost);
+    });
 
     function setCalibrationStatus(text, ready) {
         calibrationStatusElement.textContent = text;
         calibrationStatusElement.classList.toggle('ready', !!ready);
+    }
+
+    function makeSpot(color) {
+        var spot = document.createElement('div');
+        spot.className = 'laser-spot';
+        spot.style.setProperty('--spot-color', color);
+        laserOverlay.appendChild(spot);
+        return spot;
+    }
+
+    function makeCloneState(color) {
+        // Object3D is used only as a container for the reference rotation math.
+        // Nothing is rendered with WebGL.
+        return {
+            color: color,
+            group: new THREE.Object3D(),
+            spotElement: makeSpot(color),
+            calibrationState: 'calibrating',
+            calibration: null,
+            calibrated: false,
+            laserOn: false,
+            lastLaserOn: 0,
+            samples: [],
+            calibrationIndex: 0
+        };
+    }
+
+    function hideAllSpots() {
+        Object.values(clones).forEach(function(clone) {
+            clone.spotElement.classList.remove('visible');
+        });
     }
 
     function startCalibration(uuid, conn) {
@@ -425,9 +270,9 @@ window.onload = function() {
         clone.laserOn = false;
         clone.samples = [];
         clone.calibrationIndex = 0;
-        clone.currentRawHitLocal = null;
 
-        ghosts.forEach(function(ghost) { ghost.visible = false; });
+        hideAllSpots();
+        ghostElements.forEach(function(ghost) { ghost.classList.remove('visible'); });
         setCalibrationStatus('Point at marker 1/5 and tap Mark on the phone.');
         if (conn) conn.send(JSON.stringify({type: 'calibration_point', index: 0}));
     }
@@ -436,20 +281,12 @@ window.onload = function() {
         var clone = clones[uuid];
         if (!clone || clone.calibrationState !== 'calibrating') return;
 
-        if (!clone.currentRawHitLocal) {
-            setCalibrationStatus('Point the beam at the marker first, then tap Mark.');
-            return;
-        }
-
         clone.samples.push({
             q: clone.group.quaternion.clone(),
             uv: CALIBRATION_POINTS[clone.calibrationIndex].clone()
         });
 
-        var ghost = ghosts[clone.calibrationIndex];
-        ghost.position.set(clone.currentRawHitLocal.x, clone.currentRawHitLocal.y, 0.015);
-        ghost.visible = true;
-
+        ghostElements[clone.calibrationIndex].classList.add('visible');
         clone.calibrationIndex++;
 
         if (clone.calibrationIndex < CALIBRATION_POINTS.length) {
@@ -470,7 +307,7 @@ window.onload = function() {
         clone.calibrationState = 'ready';
         clone.laserOn = false;
 
-        setCalibrationStatus('Calibrated — ' + fit.rms.toFixed(3) + ' units average error. Hold to laser.', true);
+        setCalibrationStatus('Calibrated — ' + (fit.rms * 100).toFixed(1) + '% average error. Hold to laser.', true);
         conn.send(JSON.stringify({type: 'calibration_done', rms: fit.rms}));
     }
 
@@ -484,96 +321,43 @@ window.onload = function() {
             return false;
         });
 
-        markers.forEach(function(marker, i) {
-            marker.visible = !!active && active.calibrationIndex === i;
-            if (marker.visible) {
+        markerElements.forEach(function(marker, i) {
+            var visible = !!active && active.calibrationIndex === i;
+            marker.classList.toggle('visible', visible);
+            if (visible) {
                 var pulse = 1 + 0.12 * Math.sin(now * 0.006);
-                marker.scale.set(pulse, pulse, 1);
+                marker.style.transform = 'translate(-50%, -50%) scale(' + pulse + ')';
+            } else {
+                marker.style.transform = 'translate(-50%, -50%)';
             }
         });
     }
 
-    var laserRay = new THREE.Ray();
-    var laserPlane = new THREE.Plane();
-    var laserHit = new THREE.Vector3();
-    var localHit = new THREE.Vector3();
-    var screenNormal = new THREE.Vector3();
-    var beamMidpoint = new THREE.Vector3();
-    var upLocal = new THREE.Vector3(0, 1, 0);
-    var beamQuaternion = new THREE.Quaternion();
+    function updateLaserSpots() {
+        var now = Date.now();
 
-    function hideLaser(clone) {
-        clone.beam.visible = false;
-        clone.spot.visible = false;
-    }
+        Object.values(clones).forEach(function(clone) {
+            if (clone.laserOn && now - clone.lastLaserOn > LASER_TIMEOUT_MS) {
+                clone.laserOn = false;
+            }
 
-    function setLaserVisual(clone, origin, direction, hitPoint) {
-        clone.beam.visible = true;
-        clone.spot.visible = true;
+            if (!clone.calibrated || !clone.laserOn) {
+                clone.spotElement.classList.remove('visible');
+                return;
+            }
 
-        var distance = origin.distanceTo(hitPoint);
-        beamMidpoint.copy(origin).add(hitPoint).multiplyScalar(0.5);
-        clone.beam.position.copy(beamMidpoint);
-        beamQuaternion.setFromUnitVectors(upLocal, direction);
-        clone.beam.quaternion.copy(beamQuaternion);
-        clone.beam.scale.set(1, distance, 1);
-        clone.spot.position.copy(hitPoint).addScaledVector(screenNormal, 0.02);
-    }
+            var direction = upLocal.clone().applyQuaternion(clone.group.quaternion);
+            var uv = mapDirectionToPage(clone.calibration, direction);
 
-    function emitterOriginAndDirection(clone) {
-        clone.group.updateMatrixWorld(true);
-        return {
-            origin: EMITTER_LOCAL.clone().applyMatrix4(clone.group.matrixWorld),
-            direction: upLocal.clone().transformDirection(clone.group.matrixWorld)
-        };
-    }
+            if (!uv || uv.x < -0.01 || uv.x > 1.01 || uv.y < -0.01 || uv.y > 1.01) {
+                clone.spotElement.classList.remove('visible');
+                return;
+            }
 
-    // Used only while calibrating: shows the raw +Y beam so the user can aim.
-    function updateRawLaser(clone) {
-        var od = emitterOriginAndDirection(clone);
-        laserRay.set(od.origin, od.direction);
-
-        var hit = laserRay.intersectPlane(laserPlane, laserHit);
-        if (!hit) {
-            clone.currentRawHitLocal = null;
-            hideLaser(clone);
-            return;
-        }
-
-        localHit.copy(laserHit);
-        screenMesh.worldToLocal(localHit);
-        if (Math.abs(localHit.x) > SCREEN_WIDTH / 2 || Math.abs(localHit.y) > SCREEN_HEIGHT / 2) {
-            clone.currentRawHitLocal = null;
-            hideLaser(clone);
-            return;
-        }
-
-        clone.currentRawHitLocal = localHit.clone();
-        setLaserVisual(clone, od.origin, od.direction, laserHit);
-    }
-
-    // Used after calibration: homography maps orientation to a screen point.
-    function updateMappedLaser(clone) {
-        var od = emitterOriginAndDirection(clone);
-        var uv = mapDirectionToScreen(clone.calibration, od.direction);
-
-        if (!uv || Math.abs(uv.x) > SCREEN_WIDTH / 2 || Math.abs(uv.y) > SCREEN_HEIGHT / 2) {
-            hideLaser(clone);
-            return;
-        }
-
-        var hit = screenMesh.localToWorld(new THREE.Vector3(uv.x, uv.y, 0));
-        setLaserVisual(clone, od.origin, od.direction, hit);
-    }
-
-    function updateLaser(clone) {
-        if (clone.calibrationState === 'calibrating') {
-            updateRawLaser(clone);
-        } else if (clone.calibrated && clone.laserOn) {
-            updateMappedLaser(clone);
-        } else {
-            hideLaser(clone);
-        }
+            clone.spotElement.style.left = (uv.x * 100) + '%';
+            clone.spotElement.style.top = (uv.y * 100) + '%';
+            clone.spotElement.classList.add('visible');
+        });
     }
 
     function updateReadout(data) {
@@ -598,12 +382,7 @@ window.onload = function() {
                     document.getElementById('qr-panel').classList.add('connected');
 
                     if (!(conn.uuid in clones)) {
-                        clones[conn.uuid] = makePhoneClone(data.color);
-                        scene.add(clones[conn.uuid].frame);
-                        scene.add(clones[conn.uuid].group);
-                        scene.add(clones[conn.uuid].beam);
-                        scene.add(clones[conn.uuid].spot);
-                        layoutClones();
+                        clones[conn.uuid] = makeCloneState(data.color);
                         startCalibration(conn.uuid, conn);
                     }
 
@@ -621,8 +400,7 @@ window.onload = function() {
                 } else if (data.type === 'laser_off') {
                     if (clones[conn.uuid]) clones[conn.uuid].laserOn = false;
                 } else if ('reset_mirror' in data) {
-                    // Exactly like the reference: the next orientation sample
-                    // becomes the new "upright" baseline, so the clone snaps upright.
+                    // Reference-compatible, though the phone UI no longer exposes reset.
                     delete initial_matrices[conn.uuid];
                 } else {
                     if (!(conn.uuid in clones)) return;
@@ -646,12 +424,8 @@ window.onload = function() {
 
             conn.on('close', function() {
                 if (conn.uuid in clones) {
-                    scene.remove(clones[conn.uuid].group);
-                    scene.remove(clones[conn.uuid].frame);
-                    scene.remove(clones[conn.uuid].beam);
-                    scene.remove(clones[conn.uuid].spot);
+                    clones[conn.uuid].spotElement.remove();
                     delete clones[conn.uuid];
-                    layoutClones();
                 }
                 delete initial_matrices[conn.uuid];
                 var n = Object.keys(clones).length;
@@ -670,31 +444,10 @@ window.onload = function() {
         console.error(err);
     });
 
-    window.addEventListener('resize', function() {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
     function animate() {
         requestAnimationFrame(animate);
-        var now = performance.now();
-
-        updateScreenTransform();
-        screenMesh.updateMatrixWorld(true);
-        screenNormal.set(0, 0, 1).transformDirection(screenMesh.matrixWorld);
-        laserPlane.setFromNormalAndCoplanarPoint(screenNormal, screenMesh.position);
-
-        Object.values(clones).forEach(function(clone) {
-            // Fail-safe: stop the laser if the hold heartbeats stop arriving.
-            if (clone.laserOn && Date.now() - clone.lastLaserOn > LASER_TIMEOUT_MS) {
-                clone.laserOn = false;
-            }
-            updateLaser(clone);
-        });
-
-        updateCalibrationVisuals(now);
-        renderer.render(scene, camera);
+        updateCalibrationVisuals(performance.now());
+        updateLaserSpots();
     }
     animate();
 };
