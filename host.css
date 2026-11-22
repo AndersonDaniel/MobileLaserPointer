@@ -131,6 +131,21 @@ body {
     text-align: right;
 }
 
+.calibration-status {
+    margin: 12px 0 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(255, 209, 102, 0.1);
+    color: #ffd166;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.calibration-status.ready {
+    background: rgba(77, 227, 208, 0.1);
+    color: #4de3d0;
+}
+
 @media (max-width: 600px) {
     #panel {
         top: 12px;

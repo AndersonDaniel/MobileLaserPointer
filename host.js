@@ -35,7 +35,17 @@ var clones = {};
 
 const SCREEN_WIDTH = 4;
 const SCREEN_HEIGHT = 2.5;
+const CALIBRATION_INSET = 0.2;
+const LASER_TIMEOUT_MS = 600;
 var EMITTER_LOCAL = new THREE.Vector3(0, 1.3, 0); // center of the phone's top edge
+
+const CALIBRATION_POINTS = [
+    new THREE.Vector2(-SCREEN_WIDTH / 2 + CALIBRATION_INSET,  SCREEN_HEIGHT / 2 - CALIBRATION_INSET),
+    new THREE.Vector2( SCREEN_WIDTH / 2 - CALIBRATION_INSET,  SCREEN_HEIGHT / 2 - CALIBRATION_INSET),
+    new THREE.Vector2( SCREEN_WIDTH / 2 - CALIBRATION_INSET, -SCREEN_HEIGHT / 2 + CALIBRATION_INSET),
+    new THREE.Vector2(-SCREEN_WIDTH / 2 + CALIBRATION_INSET, -SCREEN_HEIGHT / 2 + CALIBRATION_INSET),
+    new THREE.Vector2(0, 0)
+];
 
 function setStatus(text) {
     document.getElementById('status').textContent = text;
@@ -155,6 +165,144 @@ function layoutClones() {
     });
 }
 
+// Least-squares solver via normal equations, for the 8-unknown homography.
+function solveLinearSystem(A, b) {
+    var n = A[0].length;
+    var m = A.length;
+
+    var normal = [];
+    var rhs = [];
+    for (var i = 0; i < n; i++) {
+        normal.push(new Array(n).fill(0));
+        rhs.push(0);
+    }
+
+    for (var i = 0; i < n; i++) {
+        for (var j = 0; j < n; j++) {
+            var sum = 0;
+            for (var k = 0; k < m; k++) sum += A[k][i] * A[k][j];
+            normal[i][j] = sum;
+        }
+        for (var k = 0; k < m; k++) rhs[i] += A[k][i] * b[k];
+    }
+
+    var M = normal.map(function(row, i) { return row.concat([rhs[i]]); });
+
+    for (var col = 0; col < n; col++) {
+        var pivot = col;
+        for (var r = col + 1; r < n; r++) {
+            if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
+        }
+        if (Math.abs(M[pivot][col]) < 1e-12) return null;
+
+        var tmp = M[col]; M[col] = M[pivot]; M[pivot] = tmp;
+
+        var pv = M[col][col];
+        for (var c = col; c <= n; c++) M[col][c] /= pv;
+
+        for (var r = 0; r < n; r++) {
+            if (r === col) continue;
+            var factor = M[r][col];
+            if (Math.abs(factor) < 1e-12) continue;
+            for (var c = col; c <= n; c++) M[r][c] -= factor * M[col][c];
+        }
+    }
+
+    return M.map(function(row) { return row[n]; });
+}
+
+// Fit a homography from projected phone direction to screen-local (u, v).
+// samples: [{q: THREE.Quaternion, uv: THREE.Vector2}, ...]
+function fitCalibration(samples) {
+    if (samples.length !== CALIBRATION_POINTS.length) return null;
+
+    var directions = samples.map(function(sample) {
+        return new THREE.Vector3(0, 1, 0).applyQuaternion(sample.q).normalize();
+    });
+
+    var k = new THREE.Vector3();
+    directions.forEach(function(d) { k.add(d); });
+    if (k.lengthSq() < 1e-8) return null;
+    k.normalize();
+
+    var reference = Math.abs(k.z) > 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+    var e1 = new THREE.Vector3().crossVectors(reference, k).normalize();
+    var e2 = new THREE.Vector3().crossVectors(k, e1).normalize();
+
+    var projected = [];
+    for (var i = 0; i < directions.length; i++) {
+        var den = directions[i].dot(k);
+        if (den <= 0.01) return null;
+        projected.push({
+            s: directions[i].dot(e1) / den,
+            t: directions[i].dot(e2) / den,
+            uv: samples[i].uv
+        });
+    }
+
+    function average(key) {
+        var sum = 0;
+        projected.forEach(function(p) { sum += p[key]; });
+        return sum / projected.length;
+    }
+    function stddev(key, mean) {
+        var sum = 0;
+        projected.forEach(function(p) { sum += (p[key] - mean) * (p[key] - mean); });
+        return Math.sqrt(sum / projected.length) || 1e-6;
+    }
+
+    var meanS = average('s'), meanT = average('t');
+    var scaleS = stddev('s', meanS), scaleT = stddev('t', meanT);
+
+    var A = [], b = [];
+    projected.forEach(function(p) {
+        var sn = (p.s - meanS) / scaleS;
+        var tn = (p.t - meanT) / scaleT;
+        var u = p.uv.x, v = p.uv.y;
+        A.push([sn, tn, 1, 0, 0, 0, -u * sn, -u * tn]); b.push(u);
+        A.push([0, 0, 0, sn, tn, 1, -v * sn, -v * tn]); b.push(v);
+    });
+
+    var H = solveLinearSystem(A, b);
+    if (!H) return null;
+
+    var error = 0;
+    projected.forEach(function(p) {
+        var sn = (p.s - meanS) / scaleS;
+        var tn = (p.t - meanT) / scaleT;
+        var w = H[6] * sn + H[7] * tn + 1;
+        if (Math.abs(w) < 1e-9) return;
+        var mu = (H[0] * sn + H[1] * tn + H[2]) / w;
+        var mv = (H[3] * sn + H[4] * tn + H[5]) / w;
+        error += (mu - p.uv.x) * (mu - p.uv.x) + (mv - p.uv.y) * (mv - p.uv.y);
+    });
+
+    return {
+        k: k, e1: e1, e2: e2,
+        meanS: meanS, scaleS: scaleS,
+        meanT: meanT, scaleT: scaleT,
+        H: H,
+        rms: Math.sqrt(error / projected.length)
+    };
+}
+
+function mapDirectionToScreen(calibration, direction) {
+    var den = direction.dot(calibration.k);
+    if (den <= 0.01) return null;
+
+    var s = direction.dot(calibration.e1) / den;
+    var t = direction.dot(calibration.e2) / den;
+    var sn = (s - calibration.meanS) / calibration.scaleS;
+    var tn = (t - calibration.meanT) / calibration.scaleT;
+
+    var w = calibration.H[6] * sn + calibration.H[7] * tn + 1;
+    if (Math.abs(w) < 1e-9) return null;
+
+    var u = (calibration.H[0] * sn + calibration.H[1] * tn + calibration.H[2]) / w;
+    var v = (calibration.H[3] * sn + calibration.H[4] * tn + calibration.H[5]) / w;
+    return new THREE.Vector2(u, v);
+}
+
 window.onload = function() {
     var peer = new Peer();
 
@@ -188,6 +336,33 @@ window.onload = function() {
         new THREE.LineBasicMaterial({color: 0x6ad7ff, transparent: true, opacity: 0.8})
     );
     screenMesh.add(screenBorder);
+
+    const markers = [];
+    const ghosts = [];
+    CALIBRATION_POINTS.forEach(function(point) {
+        var marker = new THREE.Mesh(
+            new THREE.RingGeometry(0.1, 0.145, 32),
+            new THREE.MeshBasicMaterial({
+                color: 0xffd166, side: THREE.DoubleSide,
+                transparent: true, opacity: 0.95, depthWrite: false
+            })
+        );
+        marker.position.set(point.x, point.y, 0.012);
+        marker.visible = false;
+        screenMesh.add(marker);
+        markers.push(marker);
+
+        var ghost = new THREE.Mesh(
+            new THREE.SphereGeometry(0.06, 16, 16),
+            new THREE.MeshBasicMaterial({
+                color: 0x4de3d0, transparent: true, opacity: 0.85, depthWrite: false
+            })
+        );
+        ghost.position.set(point.x, point.y, 0.015);
+        ghost.visible = false;
+        screenMesh.add(ghost);
+        ghosts.push(ghost);
+    });
 
     const screenControls = {
         x: document.getElementById('screen-x'),
@@ -233,6 +408,91 @@ window.onload = function() {
         );
     }
 
+    var calibrationStatusElement = document.getElementById('calibration-status');
+
+    function setCalibrationStatus(text, ready) {
+        calibrationStatusElement.textContent = text;
+        calibrationStatusElement.classList.toggle('ready', !!ready);
+    }
+
+    function startCalibration(uuid, conn) {
+        var clone = clones[uuid];
+        if (!clone) return;
+
+        clone.calibrationState = 'calibrating';
+        clone.calibration = null;
+        clone.calibrated = false;
+        clone.laserOn = false;
+        clone.samples = [];
+        clone.calibrationIndex = 0;
+        clone.currentRawHitLocal = null;
+
+        ghosts.forEach(function(ghost) { ghost.visible = false; });
+        setCalibrationStatus('Point at marker 1/5 and tap Mark on the phone.');
+        if (conn) conn.send(JSON.stringify({type: 'calibration_point', index: 0}));
+    }
+
+    function handleMark(uuid, conn) {
+        var clone = clones[uuid];
+        if (!clone || clone.calibrationState !== 'calibrating') return;
+
+        if (!clone.currentRawHitLocal) {
+            setCalibrationStatus('Point the beam at the marker first, then tap Mark.');
+            return;
+        }
+
+        clone.samples.push({
+            q: clone.group.quaternion.clone(),
+            uv: CALIBRATION_POINTS[clone.calibrationIndex].clone()
+        });
+
+        var ghost = ghosts[clone.calibrationIndex];
+        ghost.position.set(clone.currentRawHitLocal.x, clone.currentRawHitLocal.y, 0.015);
+        ghost.visible = true;
+
+        clone.calibrationIndex++;
+
+        if (clone.calibrationIndex < CALIBRATION_POINTS.length) {
+            setCalibrationStatus('Point at marker ' + (clone.calibrationIndex + 1) + '/5 and tap Mark.');
+            conn.send(JSON.stringify({type: 'calibration_point', index: clone.calibrationIndex}));
+            return;
+        }
+
+        var fit = fitCalibration(clone.samples);
+        if (!fit) {
+            setCalibrationStatus('Calibration failed (bad pointing angles). Restarting…');
+            startCalibration(uuid, conn);
+            return;
+        }
+
+        clone.calibration = fit;
+        clone.calibrated = true;
+        clone.calibrationState = 'ready';
+        clone.laserOn = false;
+
+        setCalibrationStatus('Calibrated — ' + fit.rms.toFixed(3) + ' units average error. Hold to laser.', true);
+        conn.send(JSON.stringify({type: 'calibration_done', rms: fit.rms}));
+    }
+
+    function updateCalibrationVisuals(now) {
+        var active = null;
+        Object.values(clones).some(function(clone) {
+            if (clone.calibrationState === 'calibrating') {
+                active = clone;
+                return true;
+            }
+            return false;
+        });
+
+        markers.forEach(function(marker, i) {
+            marker.visible = !!active && active.calibrationIndex === i;
+            if (marker.visible) {
+                var pulse = 1 + 0.12 * Math.sin(now * 0.006);
+                marker.scale.set(pulse, pulse, 1);
+            }
+        });
+    }
+
     var laserRay = new THREE.Ray();
     var laserPlane = new THREE.Plane();
     var laserHit = new THREE.Vector3();
@@ -242,36 +502,78 @@ window.onload = function() {
     var upLocal = new THREE.Vector3(0, 1, 0);
     var beamQuaternion = new THREE.Quaternion();
 
-    function updateLaser(clone) {
-        clone.group.updateMatrixWorld(true);
+    function hideLaser(clone) {
+        clone.beam.visible = false;
+        clone.spot.visible = false;
+    }
 
-        var origin = EMITTER_LOCAL.clone().applyMatrix4(clone.group.matrixWorld);
-        var direction = upLocal.clone().transformDirection(clone.group.matrixWorld);
-        laserRay.set(origin, direction);
+    function setLaserVisual(clone, origin, direction, hitPoint) {
+        clone.beam.visible = true;
+        clone.spot.visible = true;
 
-        screenNormal.set(0, 0, 1).transformDirection(screenMesh.matrixWorld);
-        laserPlane.setFromNormalAndCoplanarPoint(screenNormal, screenMesh.position);
-
-        var hit = laserRay.intersectPlane(laserPlane, laserHit);
-        var onScreen = false;
-        if (hit) {
-            localHit.copy(laserHit);
-            screenMesh.worldToLocal(localHit);
-            onScreen = Math.abs(localHit.x) <= SCREEN_WIDTH / 2 &&
-                       Math.abs(localHit.y) <= SCREEN_HEIGHT / 2;
-        }
-
-        clone.beam.visible = onScreen;
-        clone.spot.visible = onScreen;
-        if (!onScreen) return;
-
-        var distance = origin.distanceTo(laserHit);
-        beamMidpoint.copy(origin).add(laserHit).multiplyScalar(0.5);
+        var distance = origin.distanceTo(hitPoint);
+        beamMidpoint.copy(origin).add(hitPoint).multiplyScalar(0.5);
         clone.beam.position.copy(beamMidpoint);
         beamQuaternion.setFromUnitVectors(upLocal, direction);
         clone.beam.quaternion.copy(beamQuaternion);
         clone.beam.scale.set(1, distance, 1);
-        clone.spot.position.copy(laserHit).addScaledVector(screenNormal, 0.02);
+        clone.spot.position.copy(hitPoint).addScaledVector(screenNormal, 0.02);
+    }
+
+    function emitterOriginAndDirection(clone) {
+        clone.group.updateMatrixWorld(true);
+        return {
+            origin: EMITTER_LOCAL.clone().applyMatrix4(clone.group.matrixWorld),
+            direction: upLocal.clone().transformDirection(clone.group.matrixWorld)
+        };
+    }
+
+    // Used only while calibrating: shows the raw +Y beam so the user can aim.
+    function updateRawLaser(clone) {
+        var od = emitterOriginAndDirection(clone);
+        laserRay.set(od.origin, od.direction);
+
+        var hit = laserRay.intersectPlane(laserPlane, laserHit);
+        if (!hit) {
+            clone.currentRawHitLocal = null;
+            hideLaser(clone);
+            return;
+        }
+
+        localHit.copy(laserHit);
+        screenMesh.worldToLocal(localHit);
+        if (Math.abs(localHit.x) > SCREEN_WIDTH / 2 || Math.abs(localHit.y) > SCREEN_HEIGHT / 2) {
+            clone.currentRawHitLocal = null;
+            hideLaser(clone);
+            return;
+        }
+
+        clone.currentRawHitLocal = localHit.clone();
+        setLaserVisual(clone, od.origin, od.direction, laserHit);
+    }
+
+    // Used after calibration: homography maps orientation to a screen point.
+    function updateMappedLaser(clone) {
+        var od = emitterOriginAndDirection(clone);
+        var uv = mapDirectionToScreen(clone.calibration, od.direction);
+
+        if (!uv || Math.abs(uv.x) > SCREEN_WIDTH / 2 || Math.abs(uv.y) > SCREEN_HEIGHT / 2) {
+            hideLaser(clone);
+            return;
+        }
+
+        var hit = screenMesh.localToWorld(new THREE.Vector3(uv.x, uv.y, 0));
+        setLaserVisual(clone, od.origin, od.direction, hit);
+    }
+
+    function updateLaser(clone) {
+        if (clone.calibrationState === 'calibrating') {
+            updateRawLaser(clone);
+        } else if (clone.calibrated && clone.laserOn) {
+            updateMappedLaser(clone);
+        } else {
+            hideLaser(clone);
+        }
     }
 
     function updateReadout(data) {
@@ -290,6 +592,7 @@ window.onload = function() {
 
             conn.on('data', function(data) {
                 data = JSON.parse(data);
+                if (!data || typeof data !== 'object') return;
 
                 if ('color' in data) {
                     document.getElementById('qr-panel').classList.add('connected');
@@ -301,9 +604,22 @@ window.onload = function() {
                         scene.add(clones[conn.uuid].beam);
                         scene.add(clones[conn.uuid].spot);
                         layoutClones();
+                        startCalibration(conn.uuid, conn);
                     }
 
                     setStatus('Phone connected (' + Object.keys(clones).length + ')');
+                } else if (data.type === 'calibration_mark') {
+                    handleMark(conn.uuid, conn);
+                } else if (data.type === 'recalibrate') {
+                    startCalibration(conn.uuid, conn);
+                } else if (data.type === 'laser_on') {
+                    var laserClone = clones[conn.uuid];
+                    if (laserClone && laserClone.calibrated) {
+                        laserClone.laserOn = true;
+                        laserClone.lastLaserOn = Date.now();
+                    }
+                } else if (data.type === 'laser_off') {
+                    if (clones[conn.uuid]) clones[conn.uuid].laserOn = false;
                 } else if ('reset_mirror' in data) {
                     // Exactly like the reference: the next orientation sample
                     // becomes the new "upright" baseline, so the clone snaps upright.
@@ -340,6 +656,7 @@ window.onload = function() {
                 delete initial_matrices[conn.uuid];
                 var n = Object.keys(clones).length;
                 setStatus(n ? 'Phone connected (' + n + ')' : 'Waiting for a phone to connect…');
+                if (!n) setCalibrationStatus('Not calibrated');
             });
 
             conn.on('error', function(err) {
@@ -361,9 +678,22 @@ window.onload = function() {
 
     function animate() {
         requestAnimationFrame(animate);
+        var now = performance.now();
+
         updateScreenTransform();
         screenMesh.updateMatrixWorld(true);
-        Object.values(clones).forEach(updateLaser);
+        screenNormal.set(0, 0, 1).transformDirection(screenMesh.matrixWorld);
+        laserPlane.setFromNormalAndCoplanarPoint(screenNormal, screenMesh.position);
+
+        Object.values(clones).forEach(function(clone) {
+            // Fail-safe: stop the laser if the hold heartbeats stop arriving.
+            if (clone.laserOn && Date.now() - clone.lastLaserOn > LASER_TIMEOUT_MS) {
+                clone.laserOn = false;
+            }
+            updateLaser(clone);
+        });
+
+        updateCalibrationVisuals(now);
         renderer.render(scene, camera);
     }
     animate();
