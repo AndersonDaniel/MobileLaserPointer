@@ -15,6 +15,9 @@ server.
 - `host.js`, `phone.js` — connection, orientation, and calibration logic.
 - `host.css`, `phone.css` — styling.
 - `vendor/` — three.js, PeerJS, qrcode.js, NoSleep.js.
+- `host-overlay.html` — transparent host page used by the macOS desktop launcher.
+- `laser_overlay.py` — Python launcher for the macOS overlay.
+- `desktop-config.example.json` — example desktop configuration.
 
 ## Use
 
@@ -28,7 +31,9 @@ server.
 5. After five marks the host fits the mapping and shows the fit error. The phone
    switches to **Hold for laser** and **Recalibrate**.
 6. Hold the big button to show the laser spot; release to hide it. Use
-   **Recalibrate** any time the phone setup changes.
+   **Recalibrate** any time the phone setup changes. Tap **Change laser color**
+   at any time to open a hue wheel; drag around it to pick a color. The phone
+   background and the host spot/glow update together as you choose.
 
 There is no reset button. Absolute orientation matching isn't used — the
 calibration itself defines the mapping from phone orientation to page position.
@@ -78,11 +83,63 @@ The original orientation math and connection protocol are untouched:
   `setRotationFromMatrix` to a lightweight `THREE.Object3D` container.
 - The phone sends `dt_ms = t2 - t1` with a **fixed** `t1`, exactly as in the
   reference client.
-- Color assignment, `new Peer()` / `peer.connect(id)`, the Connect button, and
-  NoSleep behavior follow the reference client.
+- `new Peer()` / `peer.connect(id)`, the Connect button, and NoSleep behavior
+  follow the reference client. The starting color uses a random hue; a mobile
+  button opens a hue wheel to change it live.
 - The reference `reset_mirror` message is still handled by the host for
   compatibility, but the phone UI no longer exposes a reset button.
 
 The original game logic (mirrors, laser reflections, levels) is not used. The
 calibration maps orientation directly to page coordinates rather than to a 3D
 surface.
+
+## macOS desktop overlay
+
+`laser_overlay.py` runs the same host logic in a transparent, frameless,
+always-on-top, click-through WebView window, so the laser spot can appear over
+other apps.
+
+1. Install the desktop dependency:
+
+   ```sh
+   python3 -m pip install -r requirements-desktop.txt
+   ```
+
+2. Tell the launcher where your HTTPS phone client is hosted. Any of these work:
+
+   ```sh
+   python3 laser_overlay.py --phone-url https://your-project.firebaseapp.com/laser3/phone.html
+   ```
+
+   ```sh
+   PHONE_URL=https://your-project.firebaseapp.com/laser3/phone.html python3 laser_overlay.py
+   ```
+
+   Or copy `desktop-config.example.json` to `desktop-config.json` and edit it:
+
+   ```json
+   {
+     "phone_url": "https://your-project.firebaseapp.com/laser3/phone.html",
+     "display": 0,
+     "screensaver_level": false
+   }
+   ```
+
+3. The QR shown in the overlay points at that HTTPS phone URL with the current
+   PeerJS id in the hash. Before a phone connects it is displayed as a large
+   centered card. The phone client can be the same `phone.html` used by the web
+   version; no protocol changes are needed.
+
+4. Calibration and laser use are identical to the browser version. After
+   calibration the status panel, target markers, and captured-point ghosts are
+   hidden so only the laser spot remains. Recalibrating from the phone brings the
+   panel and markers back.
+
+Useful options:
+
+- `--display N` chooses which monitor the overlay covers (`0` is the main display).
+- `--screensaver-level` raises the window level further if the overlay is hidden
+  by a particular fullscreen app.
+
+The launcher serves this directory on `127.0.0.1` only. The phone still needs
+internet access for PeerJS signaling, and the phone page must be HTTPS.

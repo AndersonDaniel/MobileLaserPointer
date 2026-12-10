@@ -162,12 +162,36 @@ body {
     opacity: 0;
     transform: translate(-50%, -50%);
     transition: opacity 0.08s ease;
-    background: radial-gradient(circle, #fff 0 16%, var(--spot-color) 42%, transparent 72%);
-    box-shadow: 0 0 22px 8px var(--spot-color);
+    background: radial-gradient(circle, #fff 0 16%, #6ad7ff 42%, transparent 72%);
+    box-shadow: 0 0 22px 8px #6ad7ff;
 }
 
 .laser-spot.visible {
     opacity: 1;
+}
+
+/* Desktop overlay mode: transparent background, compact panel, no leftover chrome. */
+body.overlay {
+    background: transparent;
+}
+
+body.overlay #panel {
+    width: 280px;
+    padding: 12px 14px;
+    background: rgba(8, 13, 22, 0.55);
+    transition: opacity 0.3s ease;
+}
+
+body.overlay #panel h1 {
+    font-size: 16px;
+}
+
+body.overlay #qr-panel.connected {
+    display: none;
+}
+
+body.overlay.calibrated #panel {
+    opacity: 0;
 }
 
 @media (max-width: 600px) {
@@ -181,4 +205,53 @@ body {
         width: 120px;
         height: 120px;
     }
+}
+
+/* Big centered QR card while waiting for the phone. */
+body.overlay.awaiting-connection #panel {
+    top: 50%;
+    left: 50%;
+    width: min(82vmin, 680px);
+    max-height: calc(100vh - 40px);
+    padding: 22px;
+    transform: translate(-50%, -50%);
+    background: rgba(8, 13, 22, 0.92);
+    text-align: center;
+}
+
+body.overlay.awaiting-connection #panel h1 {
+    font-size: 22px;
+}
+
+body.overlay.awaiting-connection #status {
+    font-size: 15px;
+}
+
+body.overlay.awaiting-connection #qr-panel {
+    margin-top: 14px;
+    padding: 16px;
+    background: rgba(255, 255, 255, 0.96);
+}
+
+body.overlay.awaiting-connection #qr-code {
+    padding: 12px;
+}
+
+body.overlay.awaiting-connection #qr-code img {
+    width: min(58vmin, 520px);
+    height: auto;
+}
+
+body.overlay.awaiting-connection #qr-panel .hint {
+    color: #10141c;
+    font-size: 14px;
+}
+
+body.overlay.awaiting-connection .readout {
+    display: none;
+}
+
+body.overlay.calibrated .calibration-marker,
+body.overlay.calibrated .calibration-ghost {
+    opacity: 0 !important;
 }

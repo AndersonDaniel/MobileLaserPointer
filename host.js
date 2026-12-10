@@ -51,6 +51,13 @@ function setStatus(text) {
     document.getElementById('status').textContent = text;
 }
 
+function getPhoneUrl() {
+    var fromQuery = new URLSearchParams(window.location.search).get('phone');
+    if (fromQuery) return fromQuery;
+    if (window.PHONE_URL) return window.PHONE_URL;
+    return new URL('phone.html', window.location.href).href;
+}
+
 function makeQR(data) {
     var typeNumber = 0;
     var errorCorrectionLevel = 'L';
@@ -227,12 +234,21 @@ window.onload = function() {
     function setCalibrationStatus(text, ready) {
         calibrationStatusElement.textContent = text;
         calibrationStatusElement.classList.toggle('ready', !!ready);
+        document.body.classList.toggle('calibrated', !!ready);
+    }
+
+    function setSpotColor(spot, color) {
+        // Set these directly rather than via a CSS variable: WebKit does not
+        // reliably re-evaluate gradients when a custom property changes.
+        spot.style.background =
+            'radial-gradient(circle, #fff 0 16%, ' + color + ' 42%, transparent 72%)';
+        spot.style.boxShadow = '0 0 22px 8px ' + color;
     }
 
     function makeSpot(color) {
         var spot = document.createElement('div');
         spot.className = 'laser-spot';
-        spot.style.setProperty('--spot-color', color);
+        setSpotColor(spot, color);
         laserOverlay.appendChild(spot);
         return spot;
     }
@@ -273,13 +289,25 @@ window.onload = function() {
 
         hideAllSpots();
         ghostElements.forEach(function(ghost) { ghost.classList.remove('visible'); });
+        // Clear the overlay hide state explicitly. Relying solely on the
+        // one-argument setCalibrationStatus() call is fragile: any other code
+        // path that re-adds `calibrated` would leave targets invisible.
+        document.body.classList.remove('calibrated');
         setCalibrationStatus('Point at marker 1/5 and tap Mark on the phone.');
+        updateCalibrationVisuals(performance.now());
         if (conn) conn.send(JSON.stringify({type: 'calibration_point', index: 0}));
     }
 
     function handleMark(uuid, conn) {
         var clone = clones[uuid];
-        if (!clone || clone.calibrationState !== 'calibrating') return;
+        if (!clone) return;
+
+        // Self-heal: if the phone thinks it is recalibrating but the
+        // `recalibrate` message was lost or ignored, the first Mark tap puts
+        // the host back into calibration and counts as point 1.
+        if (clone.calibrationState !== 'calibrating') {
+            startCalibration(uuid, conn);
+        }
 
         clone.samples.push({
             q: clone.group.quaternion.clone(),
@@ -307,6 +335,7 @@ window.onload = function() {
         clone.calibrationState = 'ready';
         clone.laserOn = false;
 
+        ghostElements.forEach(function(ghost) { ghost.classList.remove('visible'); });
         setCalibrationStatus('Calibrated — ' + (fit.rms * 100).toFixed(1) + '% average error. Hold to laser.', true);
         conn.send(JSON.stringify({type: 'calibration_done', rms: fit.rms}));
     }
@@ -368,7 +397,8 @@ window.onload = function() {
     }
 
     peer.on('open', function(id) {
-        makeQR(new URL('phone.html', window.location.href).href + '#hid=' + id);
+        makeQR(getPhoneUrl().split('#')[0] + '#hid=' + id);
+        document.body.classList.add('awaiting-connection');
         setStatus('Waiting for a phone to connect…');
 
         peer.on('connection', function(conn) {
@@ -378,7 +408,17 @@ window.onload = function() {
                 data = JSON.parse(data);
                 if (!data || typeof data !== 'object') return;
 
-                if ('color' in data) {
+                if (data.type === 'recalibrate') {
+                    // Handle first so no other branch can swallow it.
+                    startCalibration(conn.uuid, conn);
+                } else if (data.type === 'set_color') {
+                    var colorClone = clones[conn.uuid];
+                    if (colorClone && typeof data.color === 'string') {
+                        colorClone.color = data.color;
+                        setSpotColor(colorClone.spotElement, data.color);
+                    }
+                } else if ('color' in data) {
+                    document.body.classList.remove('awaiting-connection');
                     document.getElementById('qr-panel').classList.add('connected');
 
                     if (!(conn.uuid in clones)) {
@@ -389,8 +429,6 @@ window.onload = function() {
                     setStatus('Phone connected (' + Object.keys(clones).length + ')');
                 } else if (data.type === 'calibration_mark') {
                     handleMark(conn.uuid, conn);
-                } else if (data.type === 'recalibrate') {
-                    startCalibration(conn.uuid, conn);
                 } else if (data.type === 'laser_on') {
                     var laserClone = clones[conn.uuid];
                     if (laserClone && laserClone.calibrated) {
@@ -430,7 +468,10 @@ window.onload = function() {
                 delete initial_matrices[conn.uuid];
                 var n = Object.keys(clones).length;
                 setStatus(n ? 'Phone connected (' + n + ')' : 'Waiting for a phone to connect…');
-                if (!n) setCalibrationStatus('Not calibrated');
+                if (!n) {
+                    setCalibrationStatus('Not calibrated');
+                    document.body.classList.add('awaiting-connection');
+                }
             });
 
             conn.on('error', function(err) {

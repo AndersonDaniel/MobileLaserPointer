@@ -9,9 +9,17 @@
 <body>
     <div class="buttons">
         <button id="connect">Connect</button>
+        <button id="change_color">Change laser color</button>
         <button id="mark_point">Mark point 1/5</button>
         <button id="hold_laser">Hold for laser</button>
         <button id="recalibrate">Recalibrate</button>
+
+        <div id="color_wheel_panel">
+            <canvas id="color_wheel" width="240" height="240"></canvas>
+            <div id="color_swatch"></div>
+            <button id="color_done">Done</button>
+        </div>
+
         <p id="status">Loading…</p>
     </div>
 

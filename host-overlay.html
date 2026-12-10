@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Phone Laser Pointer — Overlay</title>
+    <link rel="stylesheet" href="host.css">
+</head>
+<body class="overlay">
+    <div id="laser-overlay"></div>
+
+    <div id="panel">
+        <h1>Phone Laser Pointer</h1>
+        <p id="status">Starting PeerJS…</p>
+
+        <div id="qr-panel">
+            <div id="qr-code"></div>
+            <p class="hint">Scan with your phone, then tap <strong>Connect</strong>.</p>
+        </div>
+
+        <p class="hint">
+            Calibration starts when the phone connects. Point the phone at each
+            highlighted page corner (and the centre) and tap <strong>Mark point</strong>.
+            After five marks, hold <strong>Hold for laser</strong> on the phone.
+        </p>
+
+        <p id="calibration-status" class="calibration-status">Not calibrated</p>
+
+        <p id="readout" class="readout">α – &nbsp; β – &nbsp; γ –</p>
+    </div>
+
+    <script src="vendor/three.min.js"></script>
+    <script src="vendor/peerjs.min.js"></script>
+    <script src="vendor/qrcode.min.js"></script>
+    <script src="host.js"></script>
+</body>
+</html>

@@ -44,6 +44,56 @@ button:active {
     transform: scale(0.98);
 }
 
+#change_color {
+    padding: 14px 18px;
+    font-size: 1rem;
+    border-width: 2px;
+    border-color: rgba(0, 0, 0, 0.35);
+}
+
+#color_wheel_panel {
+    display: none;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 16px;
+    border-radius: 18px;
+    background: rgba(0, 0, 0, 0.35);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+
+body.wheel-open #color_wheel_panel {
+    display: block;
+}
+
+body.wheel-open .buttons > button {
+    display: none !important;
+}
+
+#color_wheel {
+    display: block;
+    width: 240px;
+    height: 240px;
+    touch-action: none;
+}
+
+#color_swatch {
+    height: 22px;
+    margin-top: 10px;
+    border: 2px solid rgba(255, 255, 255, 0.7);
+    border-radius: 11px;
+}
+
+#color_done {
+    padding: 10px 16px;
+    font-size: 0.9rem;
+}
+
+body.wheel-open #color_done {
+    display: block;
+}
+
 #hold_laser {
     border-color: rgba(0, 0, 0, 0.45);
 }
